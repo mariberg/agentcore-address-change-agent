@@ -1,0 +1,318 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Draft - Address change agent built on Amazon Bedrock AgentCore Harness.
+  Creates an IAM execution role and a managed harness (Bedrock model,
+  system prompt, managed memory, restricted built-in tools).
+
+Parameters:
+  HarnessName:
+    Type: String
+    Default: AddressChangeAgent
+    AllowedPattern: "^[a-zA-Z][a-zA-Z0-9_]{0,39}$"
+    Description: Harness name (letters, digits, underscores; max 40 chars).
+
+  ModelId:
+    Type: String
+    Default: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+    Description: Bedrock model ID or inference profile ID. Must be enabled in this account/region.
+
+  MaxIterations:
+    Type: Number
+    Default: 20
+    Description: Max agent loop iterations per invocation (cost guardrail).
+
+  TimeoutSeconds:
+    Type: Number
+    Default: 300
+    Description: Max duration per invocation.
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # DynamoDB tables. Only the tool Lambdas (added later) read/write these;
+  # the harness itself gets no direct table access.
+  # ---------------------------------------------------------------------------
+
+  # customerId -> account status (approved or not), authorized contacts (list)
+  CustomersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-customers
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: customerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: customerId
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # orderId -> status, shippingAddress, country, value, changeCount, customerId
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-orders
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: customerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: orderId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: byCustomer
+          KeySchema:
+            - AttributeName: customerId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # (customerId, addressId) -> normalized address the customer may ship to
+  ApprovedAddressesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-approved-addresses
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: customerId
+          AttributeType: S
+        - AttributeName: addressId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: customerId
+          KeyType: HASH
+        - AttributeName: addressId
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ticketId -> orderId, request, failedRule, createdAt, status
+  ReviewTicketsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-review-tickets
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: ticketId
+          AttributeType: S
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ticketId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: byOrder
+          KeySchema:
+            - AttributeName: orderId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # (orderId, eventKey = "<ISO timestamp>#<eventId>") -> eventType
+  # (REQUEST | CHANGE | REFUSAL | ESCALATION), details, rule, actor.
+  # Append-only: Lambdas get PutItem only. Retained if the stack is deleted.
+  AuditLogTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub ${AWS::StackName}-audit-log
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: eventKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: orderId
+          KeyType: HASH
+        - AttributeName: eventKey
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ---------------------------------------------------------------------------
+  # Execution role assumed by the harness (based on the AWS sample policy,
+  # trimmed: no Browser / Code Interpreter since this agent doesn't use them).
+  # ---------------------------------------------------------------------------
+  HarnessExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: HarnessExecutionPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: BedrockModelInvocation
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  # TODO: scope down to the specific model / inference profile ARNs
+                  - arn:aws:bedrock:*::foundation-model/*
+                  - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*
+              - Sid: EcrPublicTokenAccess
+                Effect: Allow
+                Action: ecr-public:GetAuthorizationToken
+                Resource: "*"
+              - Sid: StsForEcrPublicPull
+                Effect: Allow
+                Action: sts:GetServiceBearerToken
+                Resource: "*"
+              - Sid: XRayTracingAccess
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                  - xray:GetSamplingRules
+                  - xray:GetSamplingTargets
+                Resource: "*"
+              - Sid: CloudWatchLogsGroup
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:DescribeLogStreams
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*
+              - Sid: CloudWatchLogsDescribeGroups
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*
+              - Sid: CloudWatchLogsStream
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*
+              - Sid: CloudWatchLogsPutResourcePolicy
+                Effect: Allow
+                Action: logs:PutResourcePolicy
+                Resource: "*"
+              - Sid: CloudWatchMetricsPublish
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: bedrock-agentcore
+              - Sid: AgentCoreWorkloadIdentity
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:GetWorkloadAccessToken
+                  - bedrock-agentcore:GetWorkloadAccessTokenForJWT
+                Resource:
+                  - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default
+                  - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/harness_${HarnessName}-*
+              - Sid: AgentCoreMemory
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:CreateEvent
+                  - bedrock-agentcore:DeleteEvent
+                  - bedrock-agentcore:GetEvent
+                  - bedrock-agentcore:ListEvents
+                  - bedrock-agentcore:RetrieveMemoryRecords
+                Resource: !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:memory/${HarnessName}-*
+
+  # ---------------------------------------------------------------------------
+  # The harness: managed agent loop (model + prompt + tools + memory).
+  # ---------------------------------------------------------------------------
+  AddressChangeHarness:
+    Type: AWS::BedrockAgentCore::Harness
+    Properties:
+      HarnessName: !Ref HarnessName
+      ExecutionRoleArn: !GetAtt HarnessExecutionRole.Arn
+      Model:
+        BedrockModelConfig:
+          ModelId: !Ref ModelId
+          Temperature: 0.2
+          MaxTokens: 2048
+      SystemPrompt:
+        - Text: |
+            You are an address change assistant. Your job is to help a customer
+            update their postal address.
+
+            Follow these steps:
+            1. Collect the customer's full name and current address.
+            2. Collect the new address: street and number, apartment (optional),
+               postal code, city and country.
+            3. Ask for the date the new address takes effect.
+            4. Read all collected details back to the customer and ask them to
+               confirm before you treat the change as final.
+
+            Rules:
+            - Ask for one or two missing fields at a time; do not overwhelm the customer.
+            - Never invent or guess address details. If something is unclear, ask.
+            - Do not ask for unnecessary personal data (passwords, payment details, ID numbers).
+            - Keep replies short, friendly and in the customer's language.
+      # Keep the tool surface minimal. Omitting AllowedTools enables the full
+      # built-in set (shell, read/write/edit, web_fetch, ...), which this agent doesn't need.
+      AllowedTools:
+        - todo_write
+      Memory:
+        ManagedMemoryConfiguration:
+          EventExpiryDuration: 30
+          Strategies:
+            - SUMMARIZATION
+            - USER_PREFERENCE
+      MaxIterations: !Ref MaxIterations
+      TimeoutSeconds: !Ref TimeoutSeconds
+      Tags:
+        - Key: project
+          Value: address-change-agent
+
+Outputs:
+  HarnessArn:
+    Description: ARN of the harness (use with InvokeHarness).
+    Value: !GetAtt AddressChangeHarness.Arn
+  HarnessId:
+    Value: !GetAtt AddressChangeHarness.HarnessId
+  HarnessStatus:
+    Value: !GetAtt AddressChangeHarness.Status
+  AgentRuntimeArn:
+    Description: Underlying AgentCore Runtime created by the harness.
+    Value: !GetAtt AddressChangeHarness.Environment.AgentCoreRuntimeEnvironment.AgentRuntimeArn
+  MemoryArn:
+    Description: Managed AgentCore Memory created by the harness.
+    Value: !GetAtt AddressChangeHarness.Memory.ManagedMemoryConfiguration.Arn
+  ExecutionRoleArn:
+    Value: !GetAtt HarnessExecutionRole.Arn
+  CustomersTableName:
+    Value: !Ref CustomersTable
+  OrdersTableName:
+    Value: !Ref OrdersTable
+  ApprovedAddressesTableName:
+    Value: !Ref ApprovedAddressesTable
+  ReviewTicketsTableName:
+    Value: !Ref ReviewTicketsTable
+  AuditLogTableName:
+    Value: !Ref AuditLogTable
