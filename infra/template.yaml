@@ -32,92 +32,51 @@ Resources:
   # the harness itself gets no direct table access.
   # ---------------------------------------------------------------------------
 
-  # customerId -> account status (approved or not), authorized contacts (list)
+  # Item collection per customer (see docs/dynamodb_data_model.md):
+  #   sk = PROFILE        -> name, email, phone, account_approved
+  #   sk = ADDR#<id>      -> approved delivery address (label, street, city, postal_code, country)
   CustomersTable:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub ${AWS::StackName}-customers
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: customerId
+        - AttributeName: customer_id
+          AttributeType: S
+        - AttributeName: sk
           AttributeType: S
       KeySchema:
-        - AttributeName: customerId
+        - AttributeName: customer_id
           KeyType: HASH
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-
-  # orderId -> status, shippingAddress, country, value, changeCount, customerId
-  OrdersTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: !Sub ${AWS::StackName}-orders
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: orderId
-          AttributeType: S
-        - AttributeName: customerId
-          AttributeType: S
-      KeySchema:
-        - AttributeName: orderId
-          KeyType: HASH
-      GlobalSecondaryIndexes:
-        - IndexName: byCustomer
-          KeySchema:
-            - AttributeName: customerId
-              KeyType: HASH
-          Projection:
-            ProjectionType: ALL
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-
-  # (customerId, addressId) -> normalized address the customer may ship to
-  ApprovedAddressesTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: !Sub ${AWS::StackName}-approved-addresses
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: customerId
-          AttributeType: S
-        - AttributeName: addressId
-          AttributeType: S
-      KeySchema:
-        - AttributeName: customerId
-          KeyType: HASH
-        - AttributeName: addressId
+        - AttributeName: sk
           KeyType: RANGE
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
         SSEEnabled: true
 
-  # ticketId -> orderId, request, failedRule, createdAt, status
-  ReviewTicketsTable:
+  # order_id -> customer_id, status, shipping_address (map), updated_at,
+  # open_customer_id (set ONLY while the order is open; REMOVE it when it closes
+  # so the order drops out of the sparse GSI).
+  OrdersTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: !Sub ${AWS::StackName}-review-tickets
+      TableName: !Sub ${AWS::StackName}-orders
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: ticketId
+        - AttributeName: order_id
           AttributeType: S
-        - AttributeName: orderId
-          AttributeType: S
-        - AttributeName: createdAt
+        - AttributeName: open_customer_id
           AttributeType: S
       KeySchema:
-        - AttributeName: ticketId
+        - AttributeName: order_id
           KeyType: HASH
       GlobalSecondaryIndexes:
-        - IndexName: byOrder
+        - IndexName: open-orders-by-customer
           KeySchema:
-            - AttributeName: orderId
+            - AttributeName: open_customer_id
               KeyType: HASH
-            - AttributeName: createdAt
+            - AttributeName: order_id
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
@@ -126,8 +85,26 @@ Resources:
       SSESpecification:
         SSEEnabled: true
 
-  # (orderId, eventKey = "<ISO timestamp>#<eventId>") -> eventType
-  # (REQUEST | CHANGE | REFUSAL | ESCALATION), details, rule, actor.
+  # ticket_id -> order_id, customer_id, requested_address (map), reason, status, created_at
+  # Read by ticket_id only, so no GSI.
+  ReviewTicketsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-review-tickets
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: ticket_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ticket_id
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # (order_id, sk = "<ISO timestamp>#<event_id>") -> customer_id, action, actor,
+  # old_address, new_address.
   # Append-only: Lambdas get PutItem only. Retained if the stack is deleted.
   AuditLogTable:
     Type: AWS::DynamoDB::Table
@@ -137,14 +114,14 @@ Resources:
       TableName: !Sub ${AWS::StackName}-audit-log
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: orderId
+        - AttributeName: order_id
           AttributeType: S
-        - AttributeName: eventKey
+        - AttributeName: sk
           AttributeType: S
       KeySchema:
-        - AttributeName: orderId
+        - AttributeName: order_id
           KeyType: HASH
-        - AttributeName: eventKey
+        - AttributeName: sk
           KeyType: RANGE
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
@@ -310,8 +287,6 @@ Outputs:
     Value: !Ref CustomersTable
   OrdersTableName:
     Value: !Ref OrdersTable
-  ApprovedAddressesTableName:
-    Value: !Ref ApprovedAddressesTable
   ReviewTicketsTableName:
     Value: !Ref ReviewTicketsTable
   AuditLogTableName:
