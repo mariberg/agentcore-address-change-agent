@@ -15,7 +15,11 @@ Parameters:
   ModelId:
     Type: String
     Default: eu.anthropic.claude-sonnet-4-6
-    Description: Bedrock model ID or inference profile ID. Must be enabled in this account/region.
+    # The harness role may only invoke this profile (see BedrockModelInvocation),
+    # so only EU cross-region inference profiles are accepted.
+    AllowedPattern: "^eu\\.[a-z0-9][a-z0-9.:-]*$"
+    ConstraintDescription: Must be an EU inference profile ID, e.g. eu.anthropic.claude-sonnet-4-6.
+    Description: EU Bedrock inference profile ID. Must be enabled in this account/region.
 
   MaxIterations:
     Type: Number
@@ -578,7 +582,8 @@ Resources:
                   Description: >-
                     Change an order's shipping address to one of the customer's approved addresses.
                     The tool enforces all rules and either applies the change or refuses it
-                    (refusals for policy reasons create a review ticket automatically).
+                    (account or address refusals create a review ticket automatically).
+                    Do not call for orders whose status is not OPEN.
                     Only call after the customer explicitly confirmed the change.
                   InputSchema:
                     Type: object
@@ -670,15 +675,27 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: BedrockModelInvocation
+              # Only the configured EU inference profile. Invoking a profile needs
+              # permission on the profile and on the underlying model in every
+              # region it can route to; the condition makes the model ARNs usable
+              # only through this profile, never called directly.
+              - Sid: BedrockInferenceProfile
                 Effect: Allow
                 Action:
                   - bedrock:InvokeModel
                   - bedrock:InvokeModelWithResponseStream
-                Resource:
-                  # TODO: scope down to the specific model / inference profile ARNs
-                  - arn:aws:bedrock:*::foundation-model/*
-                  - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*
+                Resource: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}
+              - Sid: BedrockModelViaProfile
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: !Sub
+                  - arn:aws:bedrock:eu-*::foundation-model/${FoundationModelId}
+                  - FoundationModelId: !Select [1, !Split ["eu.", !Ref ModelId]]
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}
               - Sid: EcrPublicTokenAccess
                 Effect: Allow
                 Action: ecr-public:GetAuthorizationToken
@@ -730,22 +747,13 @@ Resources:
                 Resource:
                   - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default
                   - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/harness_${HarnessName}-*
-              - Sid: AgentCoreMemory
-                Effect: Allow
-                Action:
-                  - bedrock-agentcore:CreateEvent
-                  - bedrock-agentcore:DeleteEvent
-                  - bedrock-agentcore:GetEvent
-                  - bedrock-agentcore:ListEvents
-                  - bedrock-agentcore:RetrieveMemoryRecords
-                Resource: !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:memory/${HarnessName}-*
               - Sid: InvokeToolsGateway
                 Effect: Allow
                 Action: bedrock-agentcore:InvokeGateway
                 Resource: !GetAtt ToolsGateway.GatewayArn
 
   # ---------------------------------------------------------------------------
-  # The harness: managed agent loop (model + prompt + tools + memory).
+  # The harness: managed agent loop (model + prompt + tools; memory disabled).
   # ---------------------------------------------------------------------------
   AddressChangeHarness:
     Type: AWS::BedrockAgentCore::Harness
@@ -765,14 +773,18 @@ Resources:
 
             Workflow:
             1. Ask for the customer ID and the email or phone number on their account.
-               Ask for these in every conversation; never reuse them from memory.
-            2. Identify the order (ask for the order ID, or use list_open_orders when the
-               customer wants to change several or all orders).
-            3. Use list_approved_addresses and let the customer pick one. Changes are only
+               Ask for these in every conversation.
+            2. Identify the order (ask for the order ID and look it up with get_order, or
+               use list_open_orders when the customer wants to change several or all orders).
+            3. Check the order status. If it is not OPEN (for example SHIPPED or CANCELLED),
+               tell the customer the order can no longer be changed and stop there for that
+               order: do not offer or confirm a change, do not call change_address, and do
+               not open a review ticket for it.
+            4. Use list_approved_addresses and let the customer pick one. Changes are only
                possible to an approved address.
-            4. Read back the order ID and the chosen address and ask the customer to
+            5. Read back the order ID and the chosen address and ask the customer to
                confirm. Call change_address only after an explicit "yes".
-            5. If the customer wants an address that is not in the approved list, do not
+            6. If the customer wants an address that is not in the approved list, do not
                call change_address. Offer to open a review ticket with escalate_to_review.
 
             Rules:
@@ -796,12 +808,10 @@ Resources:
       # set (shell, read/write/edit, web_fetch, ...), which this agent must not have.
       AllowedTools:
         - "@shipgate"
+      # Memory is off on purpose: recalled contact details would let the agent skip
+      # customer verification across sessions. See README "Technical considerations".
       Memory:
-        ManagedMemoryConfiguration:
-          EventExpiryDuration: 30
-          Strategies:
-            - SUMMARIZATION
-            - USER_PREFERENCE
+        Disabled: {}
       MaxIterations: !Ref MaxIterations
       TimeoutSeconds: !Ref TimeoutSeconds
       Tags:
@@ -819,9 +829,6 @@ Outputs:
   AgentRuntimeArn:
     Description: Underlying AgentCore Runtime created by the harness.
     Value: !GetAtt AddressChangeHarness.Environment.AgentCoreRuntimeEnvironment.AgentRuntimeArn
-  MemoryArn:
-    Description: Managed AgentCore Memory created by the harness.
-    Value: !GetAtt AddressChangeHarness.Memory.ManagedMemoryConfiguration.Arn
   ExecutionRoleArn:
     Value: !GetAtt HarnessExecutionRole.Arn
   CustomersTableName:

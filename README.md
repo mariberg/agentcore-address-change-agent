@@ -62,3 +62,24 @@ unset SESSION_ID                                # back to a new session per run
 ```
 
 Each run without `SESSION_ID` starts a new session, so earlier conversations don't affect the test.
+
+## Technical considerations
+
+Design decisions and their reasons. Add new entries here.
+
+### Harness memory is disabled
+
+The harness runs with `Memory: Disabled` (`infra/template.yaml`).
+
+- **Why:** every tool call is verified with customer ID plus the email or phone on file. With long-term memory (summarization, user preferences) the agent could recall a company's contact details from an earlier session and fill them in itself, so a caller who only knows the customer ID would pass verification. A prompt rule ("don't reuse them from memory") can't guarantee that; removing the memory does.
+- **Also:** memory would store customer contact data outside the tables we control, and adds AgentCore Memory costs.
+- **Trade-off:** nothing is remembered between sessions; customers must identify themselves every time. Multi-turn within one session relies on the session itself, so reuse the same session ID (`SESSION_ID`, see above) to continue a conversation.
+- **Turning it back on:** only with a design where verification can't come from recalled context (e.g. real authentication of the caller), and scoped per customer with `actorId`.
+
+### Shipped or cancelled orders don't open review tickets
+
+`change_address` refuses changes to orders that aren't `OPEN` and audits the refusal, but doesn't create a ticket, since a reviewer can't change those orders either. Account-not-approved and address-not-approved refusals still open tickets automatically.
+
+### Model access is limited to one EU inference profile
+
+The harness role can invoke only the inference profile in `ModelId` (default `eu.anthropic.claude-sonnet-4-6`), plus the underlying model in EU regions **only when called through that profile** (`bedrock:InferenceProfileArn` condition). Direct model calls, other models, and the `global.` profile are denied, which also keeps inference in the EU. `ModelId` only accepts `eu.` profile IDs; changing it updates the policy automatically.
