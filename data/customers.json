@@ -1,0 +1,46 @@
+[
+  {
+    "customer_id": "C-1001",
+    "name": "Nordvik Industrial Supply AB",
+    "email": "orders@nordvik-supply.example",
+    "phone": "+46700000101",
+    "account_approved": true,
+    "addresses": [
+      { "address_id": "A-1", "label": "Head office", "street": "Industrivagen 12", "city": "Stockholm", "postal_code": "11122", "country": "SE" },
+      { "address_id": "A-2", "label": "Central warehouse", "street": "Lagergatan 5", "city": "Sodertalje", "postal_code": "15138", "country": "SE" },
+      { "address_id": "A-3", "label": "Oslo branch", "street": "Havnegata 8", "city": "Oslo", "postal_code": "0150", "country": "NO" }
+    ]
+  },
+  {
+    "customer_id": "C-1002",
+    "name": "Granlund Bygg & Teknik AB",
+    "email": "purchasing@granlund-bygg.example",
+    "phone": "+46700000102",
+    "account_approved": false,
+    "addresses": [
+      { "address_id": "A-4", "label": "Head office", "street": "Byggvagen 3", "city": "Uppsala", "postal_code": "75320", "country": "SE" },
+      { "address_id": "A-5", "label": "Site depot", "street": "Verkstadsgatan 21", "city": "Uppsala", "postal_code": "75323", "country": "SE" }
+    ]
+  },
+  {
+    "customer_id": "C-1003",
+    "name": "Ostkust Logistik AB",
+    "email": "logistics@ostkust-logistik.example",
+    "phone": "+46700000103",
+    "account_approved": true,
+    "addresses": [
+      { "address_id": "A-6", "label": "Terminal", "street": "Hamnvagen 40", "city": "Norrkoping", "postal_code": "60221", "country": "SE" }
+    ]
+  },
+  {
+    "customer_id": "C-1004",
+    "name": "Fjordline Marine Parts AS",
+    "email": "ops@fjordline-marine.example",
+    "phone": "+4790000104",
+    "account_approved": true,
+    "addresses": [
+      { "address_id": "A-7", "label": "Head office", "street": "Bryggen 2", "city": "Bergen", "postal_code": "5003", "country": "NO" },
+      { "address_id": "A-8", "label": "Shipyard", "street": "Verftsveien 14", "city": "Stavanger", "postal_code": "4014", "country": "NO" }
+    ]
+  }
+]

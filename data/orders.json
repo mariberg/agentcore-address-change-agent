@@ -1,0 +1,11 @@
+[
+  { "order_id": "O-5001", "customer_id": "C-1001", "status": "OPEN",      "address_id": "A-1", "updated_at": "2026-11-20T10:00:00Z" },
+  { "order_id": "O-5002", "customer_id": "C-1001", "status": "OPEN",      "address_id": "A-2", "updated_at": "2026-11-21T09:30:00Z" },
+  { "order_id": "O-5003", "customer_id": "C-1001", "status": "SHIPPED",   "address_id": "A-1", "updated_at": "2026-11-10T08:00:00Z" },
+  { "order_id": "O-5004", "customer_id": "C-1002", "status": "OPEN",      "address_id": "A-4", "updated_at": "2026-11-22T12:15:00Z" },
+  { "order_id": "O-5005", "customer_id": "C-1002", "status": "CANCELLED", "address_id": "A-4", "updated_at": "2026-11-05T16:45:00Z" },
+  { "order_id": "O-5006", "customer_id": "C-1003", "status": "OPEN",      "address_id": "A-6", "updated_at": "2026-11-23T14:00:00Z" },
+  { "order_id": "O-5007", "customer_id": "C-1004", "status": "OPEN",      "address_id": "A-7", "updated_at": "2026-11-24T07:45:00Z" },
+  { "order_id": "O-5008", "customer_id": "C-1004", "status": "OPEN",      "address_id": "A-7", "updated_at": "2026-11-24T08:10:00Z" },
+  { "order_id": "O-5009", "customer_id": "C-1004", "status": "OPEN",      "address_id": "A-8", "updated_at": "2026-11-25T11:20:00Z" }
+]
