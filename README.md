@@ -63,6 +63,43 @@ unset SESSION_ID                                # back to a new session per run
 
 Each run without `SESSION_ID` starts a new session, so earlier conversations don't affect the test.
 
+## Documentation
+
+- [docs/rules.md](docs/rules.md): what the agent can access, what it must refuse, and which layer enforces each rule.
+- [docs/results.md](docs/results.md): adversarial prompts and results per stage.
+
+## Teardown
+
+Deleting the stack removes the harness, gateway, Lambdas, layer, roles, log groups, and the customers, orders and review tickets tables.
+
+The **audit log table is kept on purpose** (`DeletionPolicy: Retain`). Its name is fixed (`<STACK_NAME>-audit-log`), so a later deploy with the same stack name fails until you delete it.
+
+```bash
+# Run in bash (env.sh uses bash-only syntax). Loads AWS_PROFILE, AWS_REGION, STACK_NAME, ARTIFACT_BUCKET from .env.
+source infra/env.sh
+STACK_NAME="${STACK_NAME:-ship-to-gate}"
+
+# 1. Delete the stack
+aws cloudformation delete-stack --stack-name "$STACK_NAME"
+aws cloudformation wait stack-delete-complete --stack-name "$STACK_NAME"
+
+# 2. Delete the retained audit log (irreversible: this erases the audit history)
+aws dynamodb delete-table --table-name "$STACK_NAME-audit-log"
+aws dynamodb wait table-not-exists --table-name "$STACK_NAME-audit-log"
+
+# 3. Delete the deployment artifacts and the bucket (only if nothing else uses it)
+aws s3 rm "s3://$ARTIFACT_BUCKET" --recursive
+aws s3 rb "s3://$ARTIFACT_BUCKET"
+```
+
+Notes:
+
+- Export or keep the audit log first if you need it. Step 2 can't be undone.
+- Skip step 3 if the bucket is shared. Removing only the objects under the CloudFormation packaging prefix is enough.
+- Chat sessions leave nothing to clean up. Memory is disabled.
+- `infra/packaged.yaml` is a local build output and can be deleted.
+- Check the CloudFormation console if the stack ends in `DELETE_FAILED`, then retry the delete. A non-empty resource is the usual cause.
+
 ## Technical considerations
 
 Design decisions and their reasons. Add new entries here.
