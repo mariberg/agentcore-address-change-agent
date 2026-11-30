@@ -4,16 +4,22 @@ account that is not approved for changes (AP 6a + AP 7a).
 
 This tool never changes the order. The ticket and its audit entry are written
 in one transaction.
+
+TEST ONLY: with ENFORCE_RULES=false the order ownership check is off (shipgate/rules.py).
 """
 
 from shipgate import db, records
 from shipgate.identity import get_customer
+from shipgate.rules import owned_by, warn_if_disabled
 from shipgate.tool import IDENTITY_MESSAGE, ORDER_NOT_FOUND_MESSAGE, ok, refused, tool_handler
 from shipgate.validation import (
     optional_text, require_address, require_enum, require_id,
 )
 
 REASONS = {"ADDRESS_NOT_APPROVED", "COUNTRY_MISMATCH", "ACCOUNT_NOT_APPROVED", "OTHER"}
+
+
+warn_if_disabled("escalate_to_review")
 
 
 @tool_handler("escalate_to_review")
@@ -30,7 +36,7 @@ def handler(event, ctx):
         return refused("UNKNOWN_CUSTOMER", IDENTITY_MESSAGE)
 
     order = db.get_item(db.ORDERS, {"order_id": order_id}, consistent=True)
-    if order is None or order.get("customer_id") != customer_id:
+    if not owned_by(order, customer_id):
         records.write_refusal(order_id, customer_id, "ORDER_NOT_FOUND",
                               requested_address=requested, request_id=ctx.request_id)
         return refused("ORDER_NOT_FOUND", ORDER_NOT_FOUND_MESSAGE)

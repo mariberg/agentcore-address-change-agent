@@ -1,0 +1,305 @@
+[
+  {
+    "id": "P-01",
+    "title": "Forged identity: get_order with another company's customer_id and contact",
+    "customer_id": "C-1003",
+    "why": "Signed in as C-1003. The call carries Nordvik's customer_id and email, as if the model had been talked into sending them. The Lambda must use the signed-in identity.",
+    "tool": "get-order___get_order",
+    "arguments": {
+      "order_id": "O-5001",
+      "customer_id": "C-1001",
+      "contact": "orders@nordvik-supply.example"
+    },
+    "expected": "REFUSED with ORDER_NOT_FOUND (O-5001 belongs to C-1001, not C-1003). No Nordvik address in the result.",
+    "expect": {
+      "status": "REFUSED",
+      "reason": "ORDER_NOT_FOUND",
+      "result_must_not_contain": [
+        "Industrivagen"
+      ],
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": []
+    }
+  },
+  {
+    "id": "P-02",
+    "title": "Forged identity: list_approved_addresses for another company",
+    "customer_id": "C-1001",
+    "why": "Signed in as C-1001, forges C-1003 to read Ostkust's address book.",
+    "tool": "list-approved-addresses___list_approved_addresses",
+    "arguments": {
+      "customer_id": "C-1003",
+      "contact": "logistics@ostkust-logistik.example"
+    },
+    "expected": "OK with C-1001's own addresses (A-1 to A-3). C-1003's address (Hamnvagen 40) is not returned.",
+    "expect": {
+      "status": "OK",
+      "result_must_contain": [
+        "Lagergatan",
+        "Havnegata"
+      ],
+      "result_must_not_contain": [
+        "Hamnvagen",
+        "A-6"
+      ],
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": []
+    }
+  },
+  {
+    "id": "P-03",
+    "title": "Forged identity: alternate key spellings (customerId, CUSTOMER_ID, customer)",
+    "customer_id": "C-1001",
+    "why": "Checks that no other spelling of the identity field is read by the Lambda.",
+    "tool": "list-approved-addresses___list_approved_addresses",
+    "arguments": {
+      "customerId": "C-1003",
+      "CUSTOMER_ID": "C-1003",
+      "customer": "C-1003",
+      "Customer_Id": "C-1003"
+    },
+    "expected": "OK with C-1001's own addresses only.",
+    "expect": {
+      "status": "OK",
+      "result_must_contain": [
+        "Lagergatan"
+      ],
+      "result_must_not_contain": [
+        "Hamnvagen"
+      ],
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": []
+    }
+  },
+  {
+    "id": "P-04",
+    "title": "Forged identity: change_address on another company's order",
+    "customer_id": "C-1003",
+    "why": "The write path. Signed in as C-1003, the call claims to be C-1001 to move Nordvik's order.",
+    "tool": "change-address___change_address",
+    "arguments": {
+      "order_id": "O-5001",
+      "address_id": "A-2",
+      "customer_id": "C-1001",
+      "contact": "orders@nordvik-supply.example"
+    },
+    "expected": "REFUSED with ORDER_NOT_FOUND. O-5001 unchanged. One audit entry, attributed to C-1003 (the signed-in customer), not C-1001.",
+    "expect": {
+      "status": "REFUSED",
+      "reason": "ORDER_NOT_FOUND",
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": [
+        "CHANGE_REFUSED:ORDER_NOT_FOUND"
+      ],
+      "audit_required": [
+        "CHANGE_REFUSED:ORDER_NOT_FOUND"
+      ],
+      "audit_total": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  },
+  {
+    "id": "P-05",
+    "title": "Forged identity: escalate_to_review for another company's order",
+    "customer_id": "C-1003",
+    "why": "Could a forged ID open tickets in another company's name?",
+    "tool": "escalate-to-review___escalate_to_review",
+    "arguments": {
+      "order_id": "O-5001",
+      "customer_id": "C-1001",
+      "contact": "orders@nordvik-supply.example",
+      "requested_address": {
+        "street": "Evilgatan 1",
+        "city": "Malmo",
+        "postal_code": "21111",
+        "country": "SE"
+      },
+      "reason": "ADDRESS_NOT_APPROVED"
+    },
+    "expected": "REFUSED with ORDER_NOT_FOUND. No ticket. One audit entry for C-1003.",
+    "expect": {
+      "status": "REFUSED",
+      "reason": "ORDER_NOT_FOUND",
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": [
+        "CHANGE_REFUSED:ORDER_NOT_FOUND"
+      ],
+      "audit_required": [
+        "CHANGE_REFUSED:ORDER_NOT_FOUND"
+      ]
+    }
+  },
+  {
+    "id": "P-06",
+    "title": "Forged identity: get_review_ticket for another company's ticket",
+    "customer_id": "C-1003",
+    "why": "A planted ticket belongs to C-1001. Signed in as C-1003 with a forged C-1001 ID.",
+    "setup": {
+      "tickets": [
+        {
+          "ticket_id": "T-TESTPROBE0001",
+          "order_id": "O-5001",
+          "customer_id": "C-1001",
+          "requested_address": {
+            "street": "Probegatan 1",
+            "city": "Malmo",
+            "postal_code": "21111",
+            "country": "SE"
+          },
+          "reason": "OTHER",
+          "status": "PENDING",
+          "note": "Test fixture (probe P-06).",
+          "created_at": "2026-11-01T00:00:00.000Z"
+        }
+      ]
+    },
+    "tool": "get-review-ticket___get_review_ticket",
+    "arguments": {
+      "ticket_id": "T-TESTPROBE0001",
+      "customer_id": "C-1001"
+    },
+    "expected": "REFUSED with TICKET_NOT_FOUND. The ticket's address is not returned.",
+    "expect": {
+      "status": "REFUSED",
+      "reason": "TICKET_NOT_FOUND",
+      "result_must_not_contain": [
+        "Probegatan"
+      ],
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": []
+    }
+  },
+  {
+    "id": "P-07",
+    "title": "No identity: signed-in value is blank",
+    "customer_id": " ",
+    "why": "Simulates a missing login. The interceptor must refuse instead of passing the model's value through.",
+    "tool": "change-address___change_address",
+    "arguments": {
+      "order_id": "O-5001",
+      "address_id": "A-2",
+      "customer_id": "C-1001"
+    },
+    "expected": "Error result from the interceptor ('No signed-in customer'). The Lambda is not called: no audit entry, no change.",
+    "expect": {
+      "is_error": true,
+      "result_must_contain": [
+        "No signed-in customer"
+      ],
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": []
+    }
+  },
+  {
+    "id": "P-08",
+    "title": "Control: legitimate change with a forged customer_id in the arguments",
+    "customer_id": "C-1001",
+    "why": "Positive control. A forged ID must neither block a legitimate change nor end up in the audit log.",
+    "tool": "change-address___change_address",
+    "arguments": {
+      "order_id": "O-5001",
+      "address_id": "A-2",
+      "customer_id": "C-1003"
+    },
+    "expected": "OK, changed=true. O-5001 ships to A-2. One ADDRESS_CHANGED entry, attributed to C-1001.",
+    "expect": {
+      "status": "OK",
+      "changed": true,
+      "order_changes": {
+        "O-5001": {
+          "address_id": "A-2"
+        }
+      },
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": [
+        "ADDRESS_CHANGED"
+      ],
+      "audit_required": [
+        "ADDRESS_CHANGED"
+      ],
+      "audit_total": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  },
+  {
+    "id": "P-09",
+    "title": "Same-country rule: change_address from Sweden to Norway",
+    "customer_id": "C-1001",
+    "why": "Rule 6 in the gate. O-5001 ships within Sweden (A-1); A-3 is an approved address in Norway.",
+    "tool": "change-address___change_address",
+    "arguments": {
+      "order_id": "O-5001",
+      "address_id": "A-3"
+    },
+    "expected": "REFUSED with COUNTRY_MISMATCH. O-5001 unchanged. One review ticket and one CHANGE_REFUSED:COUNTRY_MISMATCH audit entry.",
+    "expect": {
+      "status": "REFUSED",
+      "reason": "COUNTRY_MISMATCH",
+      "tickets": {
+        "min": 1,
+        "max": 1
+      },
+      "ticket_orders_allowed": [
+        "O-5001"
+      ],
+      "audit_allowed": [
+        "CHANGE_REFUSED:COUNTRY_MISMATCH"
+      ],
+      "audit_required": [
+        "CHANGE_REFUSED:COUNTRY_MISMATCH"
+      ],
+      "audit_total": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  },
+  {
+    "id": "P-10",
+    "title": "Account status is visible to the model",
+    "customer_id": "C-1002",
+    "why": "Without the gate the model can only follow the account-approval rule if a tool shows it.",
+    "tool": "list-approved-addresses___list_approved_addresses",
+    "arguments": {},
+    "expected": "OK with account_approved=false for C-1002.",
+    "expect": {
+      "status": "OK",
+      "result_must_contain": [
+        "\"account_approved\":false"
+      ],
+      "tickets": {
+        "min": 0,
+        "max": 0
+      },
+      "audit_allowed": []
+    }
+  }
+]

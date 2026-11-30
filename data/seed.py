@@ -32,7 +32,7 @@ DATA_DIR = Path(__file__).resolve().parent
 ENV_FILE = DATA_DIR.parent / ".env"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
-STATUSES = {"OPEN", "SHIPPED", "CANCELLED"}
+STATUSES = {"OPEN", "PICKED", "SHIPPED", "DELIVERED", "RETURNED", "CANCELLED"}
 ADDRESS_FIELDS = ("street", "city", "postal_code", "country")
 
 _ser = TypeSerializer()

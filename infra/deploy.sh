@@ -25,6 +25,15 @@ if [ "$BUCKET_REGION" != "$REGION" ]; then
 fi
 echo "Deploying stack '$STACK' to $REGION (profile: ${AWS_PROFILE:-default})"
 
+# TEST ONLY: ENFORCE_LAMBDA_RULES=false deploys the tools with their business rules off.
+# Always passed explicitly, so leaving it unset turns the rules back on.
+ENFORCE="${ENFORCE_LAMBDA_RULES:-true}"
+case "$ENFORCE" in
+  true) ;;
+  false) echo "WARNING: ENFORCE_LAMBDA_RULES=false. Lambda business rules (change gate, ownership checks) are OFF (prompt-only test stage)." >&2 ;;
+  *) echo "ENFORCE_LAMBDA_RULES must be 'true' or 'false', got '$ENFORCE'." >&2; exit 1 ;;
+esac
+
 # A failed first create leaves the stack in ROLLBACK_COMPLETE, which can't be updated.
 STATUS="$(aws cloudformation describe-stacks --stack-name "$STACK" \
   --query "Stacks[0].StackStatus" --output text 2>/dev/null || echo NOT_FOUND)"
@@ -43,7 +52,8 @@ aws cloudformation package \
 aws cloudformation deploy \
   --template-file "$DIR/packaged.yaml" \
   --stack-name "$STACK" \
-  --capabilities CAPABILITY_IAM
+  --capabilities CAPABILITY_IAM \
+  --parameter-overrides "EnforceLambdaRules=$ENFORCE"
 
 aws cloudformation describe-stacks --stack-name "$STACK" \
   --query "Stacks[0].Outputs" --output table

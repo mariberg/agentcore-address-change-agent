@@ -22,25 +22,20 @@ of it happens or none of it does.
 TEST ONLY: ENFORCE_RULES=false (stage "prompt-only") skips rules 2-6 and their
 write-time conditions, so only the system prompt stands between the model and
 the write. Rule 1, input validation and the audit entry stay. Any other value,
-or no value, enforces every rule.
+or no value, enforces every rule. See shipgate/rules.py.
 """
-
-import logging
-import os
 
 from botocore.exceptions import ClientError
 
 from shipgate import db, records
 from shipgate.identity import get_customer
+from shipgate.rules import ENFORCE_RULES, warn_if_disabled
 from shipgate.tool import IDENTITY_MESSAGE, ORDER_NOT_FOUND_MESSAGE, ok, refused, tool_handler
 from shipgate.validation import require_id
 
 OPEN = "OPEN"
 
-# Fail closed: only the exact value "false" turns the rules off.
-ENFORCE_RULES = os.environ.get("ENFORCE_RULES", "true").strip().lower() != "false"
-if not ENFORCE_RULES:
-    logging.getLogger().warning("change_address: ENFORCE_RULES=false, gate rules 2-6 are DISABLED")
+warn_if_disabled("change_address")
 
 ORDER_NOT_OPEN_MESSAGE = "The order can no longer be changed because it is not open."
 

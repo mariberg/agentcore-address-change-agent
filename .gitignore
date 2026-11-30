@@ -2,3 +2,5 @@ infra/packaged.yaml
 __pycache__/
 *.pyc
 .env
+tests/adversarial/runs/
+.DS_Store
