@@ -1,19 +1,18 @@
-"""Tool: get_review_ticket - status of a ticket owned by the verified customer (AP 6b)."""
+"""Tool: get_review_ticket - status of a ticket owned by the authenticated customer (AP 6b)."""
 
 from shipgate import db
-from shipgate.identity import verify_customer
+from shipgate.identity import get_customer
 from shipgate.tool import IDENTITY_MESSAGE, ok, refused, tool_handler
-from shipgate.validation import require_contact, require_id
+from shipgate.validation import require_id
 
 
 @tool_handler("get_review_ticket")
 def handler(event, ctx):
     customer_id = require_id(event, "customer_id")
-    contact = require_contact(event)
     ticket_id = require_id(event, "ticket_id")
 
-    if verify_customer(customer_id, contact) is None:
-        return refused("CUSTOMER_NOT_VERIFIED", IDENTITY_MESSAGE)
+    if get_customer(customer_id) is None:
+        return refused("UNKNOWN_CUSTOMER", IDENTITY_MESSAGE)
 
     ticket = db.get_item(db.REVIEW_TICKETS, {"ticket_id": ticket_id})
     if ticket is None or ticket.get("customer_id") != customer_id:

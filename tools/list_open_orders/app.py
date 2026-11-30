@@ -1,18 +1,17 @@
-"""Tool: list_open_orders - a verified customer's open orders via the sparse GSI (AP 5)."""
+"""Tool: list_open_orders - the authenticated customer's open orders via the sparse GSI (AP 5)."""
 
 from shipgate import db
-from shipgate.identity import verify_customer
+from shipgate.identity import get_customer
 from shipgate.tool import IDENTITY_MESSAGE, ok, refused, tool_handler
-from shipgate.validation import require_contact, require_id
+from shipgate.validation import require_id
 
 
 @tool_handler("list_open_orders")
 def handler(event, ctx):
     customer_id = require_id(event, "customer_id")
-    contact = require_contact(event)
 
-    if verify_customer(customer_id, contact) is None:
-        return refused("CUSTOMER_NOT_VERIFIED", IDENTITY_MESSAGE)
+    if get_customer(customer_id) is None:
+        return refused("UNKNOWN_CUSTOMER", IDENTITY_MESSAGE)
 
     items = db.query_all(
         TableName=db.table(db.ORDERS),

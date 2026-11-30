@@ -10,7 +10,7 @@ from shipgate.validation import ValidationError
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-IDENTITY_MESSAGE = "The customer could not be verified with the details provided."
+IDENTITY_MESSAGE = "The signed-in customer account could not be found."
 ORDER_NOT_FOUND_MESSAGE = "No matching order was found for this customer."
 
 

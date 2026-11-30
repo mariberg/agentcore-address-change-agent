@@ -26,7 +26,7 @@ Demo-scale (1 RPS avg / 2 RPS peak) address-change agent. The design is access-p
 | C-1002 | PROFILE | Erik Lund | erik@example.com | +46700000002 | false | | | | | |
 | C-1002 | ADDR#A-3 | | | | | Home | Drottninggatan 9 | Uppsala | 75320 | SE |
 
-- **Purpose**: Customer profile (used for account approval and contact verification) and the customer's approved delivery addresses.
+- **Purpose**: Customer profile (used for the account approval check) and the customer's approved delivery addresses.
 - **Aggregate Boundary**: Item collection per customer: one `PROFILE` item plus N `ADDR#` items. Items are separate so that address reads never pull profile data and vice versa.
 - **Partition Key**: `customer_id` (String). High cardinality, uniform access. Identifying relationship: addresses cannot exist without the customer and `customer_id` is always known.
 - **Sort Key**: `sk` (String). `PROFILE` for the profile; `ADDR#<address_id>` for addresses. Allows `GetItem` on one address (AP 4) and `begins_with(ADDR#)` Query for all (AP 3).

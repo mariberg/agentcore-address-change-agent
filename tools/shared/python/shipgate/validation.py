@@ -33,11 +33,6 @@ def require_id(event: dict, field: str) -> str:
     return value
 
 
-def require_contact(event: dict) -> str:
-    """Email address or phone number on file, used to verify the customer."""
-    return _string(event, "contact", 254)
-
-
 def optional_text(event: dict, field: str, max_len: int):
     return _string(event, field, max_len, required=False)
 

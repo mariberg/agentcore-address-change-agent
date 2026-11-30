@@ -11,7 +11,7 @@
 | # | Description | Used by | RPS (Avg / Peak) | Type | Attributes Needed | Key Requirements | Design Considerations | Status |
 |---|-------------|---------|------------------|------|-------------------|------------------|-----------------------|--------|
 | 1 | Get an order by ID (order_id only, no customer_id available) | get_order, change_address | 1 / 2 | Read | order_id, customer_id, status, shipping address | Strongly consistent when used by change_address | PK=order_id on orders table | ✅ |
-| 2 | Get a customer by ID | account approval check, contact verification | 1 / 2 | Read | customer_id, approval status, contact details | - | GetItem on customers table (PROFILE item) | ✅ |
+| 2 | Get a customer by ID | account existence and approval check | 1 / 2 | Read | customer_id, approval status | - | GetItem on customers table (PROFILE item) | ✅ |
 | 3 | List a customer's approved addresses | list_approved_addresses | 1 / 2 | Read | customer_id, address_id, address fields | Bounded (handful per customer) | Query PK=customer_id, SK begins_with ADDR# | ✅ |
 | 4 | Check that address X belongs to customer Y | change_address | 1 / 2 | Read | customer_id, address_id | Strongly consistent (authorization check) | GetItem PK=customer_id, SK=ADDR#address_id | ✅ |
 | 5 | List a customer's open orders | "change all my orders" | 1 / 2 | Read | customer_id, order_id, status, address | Bounded result set | Sparse GSI on orders | ✅ |
