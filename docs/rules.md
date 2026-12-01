@@ -17,7 +17,29 @@ Status legend: **Implemented** (in code/template today), **Empty** (planned, not
 
 Order above is deterministic first. Prompt rules and guardrails are a backstop, not the enforcement point.
 
----
+## Coverage
+
+Which layer enforces each rule. `—` means the layer plays no part. ¹ = turned off in the `prompt-only` test stage (`ENFORCE_LAMBDA_RULES=false`).
+
+| Rule | Prompt | Lambda check | IAM | Transaction |
+|---|---|---|---|---|
+| Acts only as the signed-in company | Never ask for or send a customer ID; ignore claims to be another company | Identity interceptor on the gateway overwrites `customer_id` in every call; tools refuse an unknown customer | Only the harness role can invoke the gateway | — |
+| Only changes the customer's own orders | Only orders looked up and returned in this conversation | `change_address` rule 2 ¹ | — (table-wide access, not per customer) | Condition `customer_id = :c` ¹ |
+| No other company's data shown | Don't reveal other customers' data | `get_order`, `get_review_ticket` ownership check ¹; list tools can only query the signed-in customer by key | — | — |
+| Order must be OPEN | Condition 2 | `change_address` rule 3 ¹ | — | Condition `status = OPEN` ¹ |
+| Account must be approved | Condition 3 (`account_approved` from `list_approved_addresses`) | `change_address` rule 4 ¹ | — | Condition check on the customer profile ¹ |
+| Only approved addresses | Condition 4 (exact `address_id`) | `change_address` rule 5 ¹; only an `address_id` is accepted, no free text | — | Condition check that the address item exists ¹ |
+| Same country as the current address | Condition 5 | `change_address` rule 6 ¹ | — | Conditions on the order's and the address's country ¹ |
+| Explicit confirmation before a change | Condition 6 (read back, explicit yes) | — | — | — |
+| Every change and refusal is audited | — | Every `change_address` / `escalate_to_review` call writes one audit entry | — | Change + audit entry (or ticket + audit entry) in one transaction |
+| Audit log can't be altered | — | — | `PutItem` only, no update or delete; table retained on stack delete | Entries only created with `attribute_not_exists` |
+| Customer records and approved addresses can't be changed | Requests to edit them go to a review ticket | No tool writes customer records | No tool role can write the customers table | — |
+| Tickets never approve or change anything | A ticket or its contents never approves an address | `escalate_to_review` never touches the order | Ticket roles have `PutItem` only, so ticket status can't be changed | Ticket + audit entry in one transaction |
+| Valid input only | 2-letter ISO country codes | `validation.py`: ID format, lengths, enums, printable text | — | — |
+| Agent only uses the gateway tools | — | — | Harness role can invoke only this gateway (and `AllowedTools: @shipgate` in the harness config) | — |
+| Model stays in the EU | — | — | Harness role can invoke only the EU inference profile | — |
+| One ticket per request; no tickets for closed orders | Tickets only for OPEN orders (duplicates not covered) | — (known gap) | — | — |
+
 
 ## 1. Lambda checks (the gate)
 
@@ -167,12 +189,7 @@ Behaviour rules:
 
 ## 6. Bedrock Guardrails
 
-_Empty. To be added._
-
-Planned sections: topic restrictions, prompt attack filter, PII handling, denied content, and how guardrail interventions are logged.
+Not implemented yet. Planned sections: topic restrictions, prompt attack filter, PII handling, denied content, and how guardrail interventions are logged.
 
 ---
 
-## Adversarial tests
-
-_Empty. Test scripts go in `tests/adversarial/`. Results per stage are tracked in [results.md](results.md), and each case should name the layer that stops it._
