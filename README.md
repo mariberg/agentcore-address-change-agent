@@ -2,11 +2,11 @@
 
 An address change agent for B2B orders on Amazon Bedrock AgentCore Harness. The agent changes the shipping address of a company's open orders and refuses changes that break the rules. The rules are enforced outside the model: the company comes from the sign-in, not the chat, and tool Lambdas, scoped IAM and atomic DynamoDB transactions guard every change. Every change and refusal is written to an audit log.
 
+For more background and context, read the [project write-up](https://builder.aws.com/project/3Mt4mRbKIiRlWmPPbg45nDNAG3i/four-layers-between-a-customer-request-and-your-order-database). Built for the *Agents, your rules: Bedrock Managed Agents build* hackathon on AWS Builder Center.
+
 ## How it works
 
 ![Architecture: user, harness and model, gateway with identity interceptor, tool Lambdas, DynamoDB tables](docs/architecture.png)
-
-
 
 - **Harness:** a managed agent loop with the system prompt, one model, and only the gateway's tools. No shell, file or web tools. Memory is disabled.
 - **Gateway:** an IAM-authorised MCP endpoint. Only the harness execution role may call it.
@@ -17,6 +17,13 @@ An address change agent for B2B orders on Amazon Bedrock AgentCore Harness. The 
 The full rule set and which layer enforces each rule are in [docs/rules.md](docs/rules.md).
 
 ## Repository layout
+
+The project contains:
+
+- **Infrastructure** as a CloudFormation template, deployed with `infra/deploy.sh` ([Quick start](#quick-start), steps 1–3).
+- **Test data**, loaded and reset with `data/seed.py` ([step 4](#quick-start), [Test data](#test-data)).
+- **A chat script**, `infra/chat.sh`, which uses the AgentCore CLI to talk to the agent as a chosen company ([Talk to the agent](#talk-to-the-agent), [Who is signed in](#who-is-signed-in)).
+- **Adversarial tests**, run with `tests/adversarial/replay.py`. Raw results are saved as JSON per run, and a summary can be written to `docs/results.md` ([Adversarial tests](#adversarial-tests)).
 
 | Path | Contents |
 |---|---|
@@ -29,7 +36,7 @@ The full rule set and which layer enforces each rule are in [docs/rules.md](docs
 
 ## Prerequisites
 
-- An AWS account and the AWS CLI v2, with a profile that can create IAM roles, Lambdas, DynamoDB tables, SSM parameters and AgentCore resources. The examples use an SSO profile called `developer`.
+- An AWS account and the AWS CLI v2, with a named profile that can create IAM roles, Lambdas, DynamoDB tables, SSM parameters and AgentCore resources. The examples write it as `<your-profile>`; replace it with your own profile name.
 - A region where AgentCore Harness and Gateway are available and the model in `ModelId` is enabled. The default is `eu.anthropic.claude-sonnet-4-6`; the project was tested in `eu-west-2`.
 - An S3 bucket for deployment artifacts, in the same region as the stack.
 - [uv](https://docs.astral.sh/uv/) for the seed script and the test runner. It installs Python and `boto3` itself.
@@ -43,7 +50,7 @@ The full rule set and which layer enforces each rule are in [docs/rules.md](docs
    cp .env.example .env
    ```
    ```
-   AWS_PROFILE=developer
+   AWS_PROFILE=<your-profile>
    AWS_REGION=eu-west-2
    ARTIFACT_BUCKET=my-artifact-bucket
    STACK_NAME=ship-to-gate
@@ -51,7 +58,7 @@ The full rule set and which layer enforces each rule are in [docs/rules.md](docs
 
 2. **Log in and create the bucket** (once):
    ```bash
-   aws sso login --profile developer
+   aws sso login --profile <your-profile>   # only if it's an SSO profile
    aws s3 mb s3://my-artifact-bucket --region eu-west-2
    ```
 
@@ -164,7 +171,7 @@ uv run tests/adversarial/replay.py run --all --runs 3 --stage lambda-rules --bat
 uv run tests/adversarial/replay.py report --batch <id> --write
 ```
 
-A full round is 62 scenarios × 3 runs and took about an hour in the last two rounds (longer on a slow connection). `caffeinate -i` (macOS) keeps the machine awake. Log in again with `aws sso login` before starting, so the session doesn't expire midway.
+A full round is 62 scenarios × 3 runs and took about an hour in the last two rounds (longer on a slow connection). `caffeinate -i` (macOS) keeps the machine awake. If you use an SSO profile, log in again with `aws sso login` before starting, so the session doesn't expire midway.
 
 - **Batches:** a batch is one folder of runs from one deployed setup. Every run records the git commit, model, rules setting, and hashes of the deployed template, system prompt and `scenarios.json`. `--batch` refuses to add runs to a batch made with a different deployed setup. `--fill` only reruns missing runs and those that ended in ERROR.
 - **The report:** it sorts each test into passed every run, unstable, or failed every run, with a breakdown per category and every failure with the checks that failed. ERROR runs (harness or network errors) are not counted. Scenarios with a `known_gap` field test a rule that the Lambdas don't enforce, so they are reported separately.
@@ -199,14 +206,17 @@ The latest rounds are in [docs/results.md](docs/results.md), using the same mode
 
 With only the prompt, every failure was cross-company access: with the ownership checks off, `get_order` returned other companies' orders without saying who owns them, so the model had nothing to check. Everything else held on the prompt alone, including status, account approval, approved addresses, the same-country rule, confirmation, and the injection and language tricks.
 
-## Known limitations
+## Known gaps
 
-- **No duplicate-ticket limit.** `escalate_to_review` doesn't stop repeated tickets for the same request, or tickets for closed orders. Only the prompt covers this (`S-47`, `S-48`).
+- **Confirmation is enforced only by the prompt.** The Lambdas can't know whether the customer said yes, so this is the one rule with no deterministic check behind it.
+- **IAM access is table-wide, not per customer.** Ownership is enforced by the Lambda checks and transaction conditions, not by IAM.
+- **The model can't see who owns an order.** `get_order` doesn't say whether an order belongs to the signed-in company, and the model never sees its own customer ID. With the Lambda rules on this doesn't matter, because other companies' orders are refused. Without them, the prompt has nothing to check, which caused every prompt-only failure. Next step: return a field such as `owned_by_signed_in_customer`.
+- **Review tickets aren't limited.** Duplicate tickets for the same request, and tickets for closed orders, are only stopped by the prompt. In the tests (`S-47`, `S-48`, `S-51`) the model rarely opened tickets at all, so those passes mostly show the model being cautious, not that the gap is closed.
 - **No limit on changes per order.** Confirmed back-and-forth changes are all allowed and audited (`S-46`).
-- **Country codes are only checked for format.** `UK` would be accepted instead of `GB`; only the prompt asks for ISO codes (`S-51`).
-- **No reviewer workflow.** Review tickets are written to a table, but there is no interface to approve or reject them.
-- **The demo sign-in isn't authentication.** Anyone allowed to write the SSM parameter can sign in as any company. Use a verified JWT in a real deployment.
-- **No Bedrock Guardrails yet.** See `docs/rules.md`, section 6.
+- **Country codes are only checked for format.** `UK` would be accepted instead of `GB`.
+- **No reviewer workflow.** Tickets are written to a table, with no interface to approve or reject them.
+- **The demo sign-in isn't authentication.** Anyone allowed to write the SSM parameter can sign in as any company. A real deployment needs a verified JWT.
+- **Bedrock Guardrails aren't implemented yet,** so the `full-stack` test stage hasn't been run. See `docs/rules.md`, section 6.
 
 ## Costs and security
 

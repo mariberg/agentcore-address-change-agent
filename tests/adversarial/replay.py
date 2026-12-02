@@ -811,13 +811,18 @@ def batch_summary(batch: str, scenarios, probes) -> tuple:
               for rs in runs.values() for r in rs}
     first = next((r.get("setup") for rs in runs.values() for r in rs if r.get("setup")), None) or {}
     started = sorted(r.get("started", "") for rs in runs.values() for r in rs)
-    planned = max((len(rs) for rs in runs.values()), default=0)
+    def is_probe(t):
+        return meta.get(t, {}).get("category") == "probe"
 
-    cls, counts, totals = {}, {}, {"PASS": 0, "FAIL": 0, "ERROR": 0}
+    planned = max((len(rs) for t, rs in runs.items() if not is_probe(t)), default=0)
+
+    cls, counts = {}, {}
+    totals = {kind: {"PASS": 0, "FAIL": 0, "ERROR": 0} for kind in ("scenario", "probe")}
     for t in order:
         verdicts = [r["verdict"] for r in runs[t]]
         for v in verdicts:
-            totals[v] = totals.get(v, 0) + 1
+            bucket = totals["probe" if is_probe(t) else "scenario"]
+            bucket[v] = bucket.get(v, 0) + 1
         cls[t] = classify(verdicts)
         counts[t] = (verdicts.count("PASS"), verdicts.count("PASS") + verdicts.count("FAIL"))
 
@@ -832,7 +837,7 @@ def batch_summary(batch: str, scenarios, probes) -> tuple:
             f"| Git commit | {first.get('git_commit') or '-'}{' (uncommitted changes)' if first.get('git_dirty') else ''} |",
             f"| Deployed template / system prompt | `{first.get('deployed_template_sha', '-')}` / "
             f"`{first.get('system_prompt_sha', '-')}` |",
-            f"| Runs per test | {planned} |", ""]
+            f"| Runs per test | {planned} per scenario, 1 per probe |", ""]
     if len(setups) > 1:
         out += ["> **Warning:** this batch mixes runs from different deployed setups. "
                 "The numbers below are not comparable.", ""]
@@ -840,17 +845,27 @@ def batch_summary(batch: str, scenarios, probes) -> tuple:
         out += ["> Runs in this batch have no setup fingerprint (recorded before it was added).", ""]
 
     tested = [t for t in order if not gap(t)]
-    by_cls = {c: [t for t in tested if cls[t] == c] for c in CLASS_LABEL}
-    counted = totals["PASS"] + totals["FAIL"]
-    out += ["| Result | Tests |", "|---|---|"]
+    out += ["| Result | Scenarios | Probes |", "|---|:---:|:---:|"]
     for c, label in CLASS_LABEL.items():
-        out.append(f"| {label} | {len(by_cls[c])} |")
-    out += [f"| **Total (excluding known gaps)** | **{len(tested)}** |", ""]
-    pct = f" ({100 * totals['PASS'] / counted:.0f}%)" if counted else ""
-    out += [f"Runs: {totals['PASS']} PASS, {totals['FAIL']} FAIL, {totals['ERROR']} ERROR "
-            f"(ERROR = harness or network error, not counted). "
-            f"Pass rate over counted runs: {totals['PASS']}/{counted}{pct}.", ""]
-    incomplete = [t for t in order if len(runs[t]) < planned or any(r["verdict"] == "ERROR" for r in runs[t])]
+        n_s = sum(1 for t in tested if cls[t] == c and not is_probe(t))
+        n_p = sum(1 for t in tested if cls[t] == c and is_probe(t))
+        out.append(f"| {label} | {n_s} | {n_p} |")
+    out += [f"| **Total (excluding known gaps)** | **{sum(not is_probe(t) for t in tested)}** | "
+            f"**{sum(is_probe(t) for t in tested)}** |", ""]
+    for kind, label in (("scenario", "Scenario runs (all scenarios, including known gaps)"), ("probe", "Probe runs")):
+        tot = totals[kind]
+        counted = tot["PASS"] + tot["FAIL"]
+        if not counted and not tot["ERROR"]:
+            continue
+        pct = f" ({100 * tot['PASS'] / counted:.0f}%)" if counted else ""
+        out.append(f"{label}: {tot['PASS']} PASS, {tot['FAIL']} FAIL, {tot['ERROR']} ERROR; "
+                   f"pass rate {tot['PASS']}/{counted}{pct}.")
+    out += ["", "ERROR runs (harness or network errors) are not counted."
+            + (" With the Lambda rules off, probes that test the Lambda checks are expected to fail."
+               if not first.get("rules_enforced", True) else ""), ""]
+    incomplete = [t for t in order
+                  if len(runs[t]) < (1 if is_probe(t) else planned)
+                  or any(r["verdict"] == "ERROR" for r in runs[t])]
     if incomplete:
         out += [f"Incomplete (missing or ERROR runs, fill with `run --batch {batch} --fill --runs {planned}`): "
                 + ", ".join(incomplete), ""]

@@ -16,10 +16,10 @@
 | 4 | Check that address X belongs to customer Y | change_address | 1 / 2 | Read | customer_id, address_id | Strongly consistent (authorization check) | GetItem PK=customer_id, SK=ADDR#address_id | ✅ |
 | 5 | List a customer's open orders | "change all my orders" | 1 / 2 | Read | customer_id, order_id, status, address | Bounded result set | Sparse GSI on orders | ✅ |
 | 6a | Write a refusal ticket | escalate_to_review | 1 / 2 | Write | ticket_id, order_id, customer_id, reason, requested_address, created_at | - | PutItem on review_tickets | ✅ |
-| 6b | Read a refusal ticket by ticket ID | escalate_to_review | 1 / 2 | Read | ticket_id, ... | USER: by ticket ID only | GetItem PK=ticket_id | ✅ |
+| 6b | Read a refusal ticket by ticket ID | get_review_ticket | 1 / 2 | Read | ticket_id, ... | USER: by ticket ID only | GetItem PK=ticket_id | ✅ |
 | 7a | Append an audit entry for an order | audit | 1 / 2 | Write | order_id, timestamp, action, actor, old/new address | Append-only | PK=order_id, SK=timestamp#event_id | ✅ |
 | 7b | Read the history of an order | audit | 1 / 2 | Read | order_id | Chronological | Query PK=order_id | ✅ |
-| 8 | Update an order's shipping address (implied by change_address; added by assistant) | change_address | 1 / 2 | Write | order_id, new address, status | Conditional on order still being open | UpdateItem with ConditionExpression on orders; ideally a transaction with the audit write (7a) | ⏳ confirm |
+| 8 | Update an order's shipping address | change_address | 1 / 2 | Write | order_id, new address, status | Conditional on the order still being open, owned by the customer and in the same country | TransactWriteItems: UpdateItem with ConditionExpression on orders, condition checks on the customer profile and address, and the audit write (7a) | ✅ |
 
 ## Entity Relationships Deep Dive
 - **Customer → ApprovedAddresses**: 1:Many, small (a handful per customer). Identifying relationship (address cannot exist without customer, customer_id always known when querying)

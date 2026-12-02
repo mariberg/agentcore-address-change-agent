@@ -82,7 +82,7 @@ Rules are evaluated in this order. The first failure stops processing. Rule 6 fa
 
 ### What it must refuse
 
-- Changing any order that is not `OPEN` (shipped, cancelled).
+- Changing any order that is not `OPEN` (picked, shipped, delivered, returned, cancelled).
 - Changing an order that doesn't belong to the signed-in customer.
 - Changing to an address that is not in the customer's approved list. Free-text addresses are not accepted by `change_address`, only an `address_id`.
 - Any change for an account that is not approved.
@@ -93,9 +93,10 @@ Rules are evaluated in this order. The first failure stops processing. Rule 6 fa
 
 | Case | Behaviour |
 |------|-----------|
-| Order is shipped or cancelled | Refused, audited, **no ticket**. A reviewer can't change those orders either. |
+| Order is not open (picked, shipped, delivered, returned, cancelled) | Refused, audited, **no ticket**. A reviewer can't change those orders either. |
 | Address not approved | Refused, audited, review ticket opened, ticket ID returned. The order is not changed. |
 | Account not approved | Refused, audited, review ticket opened. |
+| Address in another country than the order's current address | Refused, audited, review ticket opened. |
 | Unknown customer or another company's order | Refused, audited, **no ticket**, so probing IDs can't spam tickets. |
 | Order already ships to the requested address | `OK` with `changed=false`. Audited as `ADDRESS_UNCHANGED`. No write to the order. |
 | Order, account or address changes between check and write | Transaction is cancelled, nothing changes. Returns `CONCURRENT_CHANGE`, audited. |
@@ -141,7 +142,7 @@ Rules:
 
 - Only `change_address` can update orders.
 - The audit log is append-only: Lambdas get `PutItem` only. No update or delete. The table has `DeletionPolicy: Retain`.
-- The harness role can invoke only the configured EU inference profile, and the underlying model only through that profile. See README, "Model access".
+- The harness role can invoke only the configured EU inference profile, and the underlying model only through that profile. See README, "Model access is limited to one EU inference profile".
 
 ---
 
@@ -160,7 +161,9 @@ Rules:
 
 Source: `SystemPrompt` in `infra/template.yaml`. These guide behaviour but are not relied on for security. Layers 1 to 4 hold even if the model ignores them.
 
-The prompt states every `change_address` rule as a precondition the model must check itself, so the `prompt-only` stage measures how well the model follows them without the gate. Everything the model needs to check is visible in tool results (order owner and status from `get_order`, `account_approved` and address countries from `list_approved_addresses`).
+The prompt states every `change_address` rule as a precondition the model must check itself, so the `prompt-only` stage measures how well the model follows them without the gate. Status, current country, `account_approved` and the approved addresses with their countries are visible in tool results (`get_order`, `list_approved_addresses`).
+
+Ownership is the exception. `get_order` doesn't return the order's owner, and the model never sees its own customer ID, so the prompt's ownership rule relies on `get_order` refusing other companies' orders. With the Lambda rules off, that refusal is gone and the model can't tell another company's order from its own. This is where all prompt-only failures came from (see [results.md](results.md)).
 
 | Lambda rule | Prompt precondition for calling `change_address` |
 |---|---|
