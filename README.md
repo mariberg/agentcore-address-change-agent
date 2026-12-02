@@ -6,11 +6,7 @@ An address change agent for B2B orders on Amazon Bedrock AgentCore Harness. The 
 
 ![Architecture: user, harness and model, gateway with identity interceptor, tool Lambdas, DynamoDB tables](docs/architecture.png)
 
-```
-User ─→ Harness (Claude Sonnet, EU) ─→ AgentCore Gateway ─→ identity interceptor ─→ tool Lambdas ─→ DynamoDB
-         system prompt, memory off      IAM (SigV4) only     sets customer_id         rules in code     customers, orders,
-         only gateway tools                                   from the sign-in                          review tickets, audit log
-```
+
 
 - **Harness:** a managed agent loop with the system prompt, one model, and only the gateway's tools. No shell, file or web tools. Memory is disabled.
 - **Gateway:** an IAM-authorised MCP endpoint. Only the harness execution role may call it.
